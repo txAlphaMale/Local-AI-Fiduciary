@@ -15,7 +15,11 @@ WORKDIR /app
 # curl: fetches acme.sh below. tar: extracts it. socat: acme.sh's --standalone HTTP-01 challenge
 # listener needs it. All three are also needed at RUNTIME (acme.sh shells out to them), not just
 # at build time, so they stay installed rather than being removed after the install step.
+# 2026-12-02: Trivy HIGH findings with a Debian fix that the base image tag did not yet carry (linux-pam CVE-2025-6020,
+# libzstd1 CVE-2026-124851, zlib1g CVE-2026-85091). --only-upgrade changes nothing else: it raises these packages to the
+# fixed version when the base is older and does nothing once the base already has it, so this line can stay.
 RUN apt-get update && apt-get install -y --no-install-recommends curl tar socat ca-certificates \
+    && apt-get install -y --no-install-recommends --only-upgrade libpam-modules libpam-modules-bin libpam-runtime libpam0g libzstd1 zlib1g \
     && rm -rf /var/lib/apt/lists/*
 
 # Vendored acme.sh (2026-07-23f) — the built-in Let's Encrypt / ACME client tls.py shells out to.
