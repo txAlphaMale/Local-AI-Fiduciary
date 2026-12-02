@@ -2774,6 +2774,46 @@ function healthPanel(d){
   return p;
 }
 
+// FIRE PROGRESS and MONTE CARLO tiles (2026-12-02, Jason): the same figures as PLAN > FI, read from the retirement projection the page already loaded (RETIRE).
+// Each is drawn only when that figure exists (no expenses entered = no FI number; no simulation = no success rate).
+function dashBar(pct,color){
+  const w=pct==null?0:Math.max(0.8,Math.min(100,pct));
+  const bar=el('div'); bar.style.cssText='height:10px;border-radius:5px;background:var(--color-border-strong);margin:6px 0;overflow:hidden;';
+  const fill=el('div'); fill.style.cssText='height:100%;width:'+w+'%;background:'+color+';'; bar.appendChild(fill);
+  bar.setAttribute('role','progressbar'); bar.setAttribute('aria-valuenow',String(pct==null?0:pct)); bar.setAttribute('aria-valuemin','0'); bar.setAttribute('aria-valuemax','100');
+  return bar;
+}
+function dashPlanLink(text,sub){
+  const a=el('a',null,text); a.href='#'; a.style.cssText='color:var(--color-accent);font-size:var(--font-size-xs);'; a.onclick=e=>{ e.preventDefault(); TAB='plan'; setSubtab('plan',sub); };
+  const d=el('div'); d.style.marginTop='6px'; d.appendChild(a); return d;
+}
+function firePanel(){
+  const r=RETIRE; if(!r||r.error||r.fi_number==null) return null;
+  const usd=n=>n==null?'—':'$'+Math.round(n).toLocaleString(), pct=r.progress_pct;
+  const p=el('div','panel'); p.appendChild(el('div','ph','FIRE PROGRESS'));
+  const body=el('div'); body.style.cssText='font-size:var(--font-size-sm);line-height:1.5;';
+  const top=el('div'); top.innerHTML='<b>'+(pct==null?'—':pct+'%')+'</b> <span class="muted">of your FI number</span>'; body.appendChild(top);
+  body.appendChild(dashBar(pct,'var(--color-positive)'));
+  body.appendChild(el('div',null,usd(r.investable_assets)+' investable of '+usd(r.fi_number)));
+  const when=r.years_to_fi==null?'':(r.years_to_fi<=0?'You are at or past your FI number.':'About '+r.years_to_fi+' year'+(r.years_to_fi===1?'':'s')+' to go'+(r.fi_year?' (FI year '+r.fi_year+(r.fi_age?', age '+r.fi_age:'')+')':'')+'.');
+  if(when){ const w=el('div','muted'); w.style.cssText='font-size:var(--font-size-xs);margin-top:4px;'; w.textContent=when+' Today\'s dollars; informational, not advice.'; body.appendChild(w); }
+  body.appendChild(dashPlanLink('open PLAN › FI','fi'));
+  p.appendChild(body); return p;
+}
+function mcPanel(){
+  const mc=RETIRE&&!RETIRE.error?RETIRE.monte_carlo:null; if(!mc||mc.success_pct==null) return null;
+  const usd=n=>n==null?'—':'$'+Math.round(n).toLocaleString(), sp=mc.success_pct, eb=mc.ending_balance_real||{};
+  const color=sp>=80?'var(--color-positive)':(sp>=60?'var(--color-accent)':'var(--color-negative)');
+  const p=el('div','panel'); p.appendChild(el('div','ph','MONTE CARLO'));
+  const body=el('div'); body.style.cssText='font-size:var(--font-size-sm);line-height:1.5;';
+  const top=el('div'); top.innerHTML='<b>'+sp+'%</b> <span class="muted">of simulated markets never run out of money</span>'; body.appendChild(top);
+  body.appendChild(dashBar(sp,color));
+  body.appendChild(el('div',null,'Ending balance (today\'s dollars): median '+usd(eb.p50)+' · weak markets (p10) '+usd(eb.p10)));
+  const w=el('div','muted'); w.style.cssText='font-size:var(--font-size-xs);margin-top:4px;'; w.textContent=(mc.runs?mc.runs+' simulated paths. ':'')+'Above 99% can mean you are underspending. Informational, not advice.'; body.appendChild(w);
+  body.appendChild(dashPlanLink('open PLAN › FI · MONTE CARLO','fi'));
+  p.appendChild(body); return p;
+}
+
 function accountsPanel(d){
   const p=el('div','panel');
   const _ah=el('div','ph','ACCOUNTS'); _ah.appendChild(wikiLink('accounts-panel')); p.appendChild(_ah);
@@ -2918,6 +2958,8 @@ function dashboardContent(){
     'alloc-inst':()=>allocPanel('ALLOCATION · INSTITUTION','c-inst', (d.alloc_display||{}).by_institution||d.by_institution, (d.alloc_display||{}).total||d.allocation_total||d.invested_value),
     'alloc-type':()=>allocPanel('ALLOCATION · ASSET TYPE','c-type', (d.alloc_display||{}).by_type||d.by_type, (d.alloc_display||{}).type_total||d.invested_value),
     health:()=>healthPanel(d),
+    fire:()=>firePanel(),
+    mc:()=>mcPanel(),
     'mix-hold':()=>mixPanel('MIX · HOLDINGS','c-mix-hold', mixHoldings(d, LT, INSIGHTS, MIX_VIEW==='funds'), 'mix-pies', mixToggle()),
     'mix-sector':()=>mixPanel('MIX · SECTOR','c-mix-sector', mixSector(EXP, d), 'mix-pies'),
     'mix-class':()=>mixPanel('MIX · ASSET CLASS','c-mix-class', mixAssetClass(LT, d), 'mix-pies'),
@@ -7825,7 +7867,7 @@ function benefitsContent(){
   if(h.limit){
     const s2=el('div'); s2.style.cssText='font-size:var(--font-size-md);margin:6px 0;line-height:1.6;';
     s2.innerHTML=`<b>HSA (${esc(h.coverage)})</b> — limit ${u(h.limit)}`+
-      (h.contribution?`, contributing ${u(h.contribution)} → headroom <b class="${h.headroom>0?'neg':'pos'}">${u(h.headroom)}</b>`:' <span class="muted">(enter contribution below)</span>')+
+      (h.contribution?`, total contributions (you + employer) ${u(h.contribution)} → headroom <b class="${h.headroom>0?'neg':'pos'}">${u(h.headroom)}</b>`:' <span class="muted">(enter the total contribution, yours plus your employer\'s, below)</span>')+
       (h.invested?' · <span class="pos">✓ invested</span>':' · <span class="neg">sitting in cash — invest it</span>')+
       `<br/><span class="muted" style="font-size:var(--font-size-sm);">${esc(h.note||'')}</span>`;
     wrap.appendChild(s2);
@@ -7892,7 +7934,8 @@ function benefitsContent(){
     `plan offers after-tax <select id="bn-pa"><option value="1"${f.plan_aftertax?' selected':''}>yes</option><option value="0"${!f.plan_aftertax?' selected':''}>no</option></select> `+
     `in-service rollover <select id="bn-isr"><option${f.inservice_rollover==='unknown'?' selected':''}>unknown</option><option${f.inservice_rollover==='yes'?' selected':''}>yes</option><option${f.inservice_rollover==='no'?' selected':''}>no</option></select> `+
     `HSA <select id="bn-hc"><option${f.hsa_coverage==='family'?' selected':''}>family</option><option${f.hsa_coverage==='self'?' selected':''}>self</option></select> `+
-    `contribution/yr <input id="bn-hsa" type="number" step="50" value="${pv(f.hsa_contribution)}" style="width:70px;"/> `+
+    `total contribution/yr (you + your employer) <input id="bn-hsa" type="number" step="50" value="${pv(f.hsa_contribution)}" style="width:70px;" title="The IRS annual HSA limit counts what you put in plus what your employer puts in, so enter the full-year total from both."/> `+
+    `<span class="muted" style="font-size:var(--font-size-xs);">the IRS limit counts your employer's HSA money too: include it here</span> `+
     `invested <select id="bn-hi"><option value="1"${f.hsa_invested?' selected':''}>yes</option><option value="0"${!f.hsa_invested?' selected':''}>no</option></select><br/>`+
     `Roth IRA contributed YTD — you <input id="bn-roth-self" type="number" step="50" value="${pv(f.roth_contributed_self)}" style="width:70px;" title="how much you've already put into a Roth IRA this year"/> `+
     `spouse <input id="bn-roth-spouse" type="number" step="50" value="${pv(f.roth_contributed_spouse)}" style="width:70px;" title="how much your spouse has already put into a Roth IRA this year"/><br/>`+
@@ -10679,9 +10722,9 @@ const graphOn=k=>GRAPHS[k]!==false;
 // panel: drag it, or use the arrows (which also work on a phone, where drag-and-drop does not). Two independent lists: the full-width
 // rows (weekly letter + the three trend charts) and the tile grid (allocation/mix pies and movers). ACCOUNTS stays docked on the right.
 // The order is a per-browser preference (localStorage, like the graph toggles); panels hidden by the GRAPHS switches keep their slot.
-const DASH_DEFAULT={rows:['letter','networth','spy','cost'], tiles:['alloc-inst','alloc-type','health','mix-hold','mix-sector','mix-class','gainers','losers','daymovers']};
+const DASH_DEFAULT={rows:['letter','networth','spy','cost'], tiles:['alloc-inst','alloc-type','health','fire','mc','mix-hold','mix-sector','mix-class','gainers','losers','daymovers']};
 const DASH_LABEL={letter:'WEEKLY LETTER', networth:'NET WORTH', spy:'PORTFOLIO vs SPY', cost:'VALUE vs COST BASIS',
-  'alloc-inst':'ALLOCATION · INSTITUTION','alloc-type':'ALLOCATION · ASSET TYPE','mix-hold':'MIX · HOLDINGS','mix-sector':'MIX · SECTOR','mix-class':'MIX · ASSET CLASS',
+  'alloc-inst':'ALLOCATION · INSTITUTION','alloc-type':'ALLOCATION · ASSET TYPE','mix-hold':'MIX · HOLDINGS','mix-sector':'MIX · SECTOR','mix-class':'MIX · ASSET CLASS', fire:'FIRE PROGRESS', mc:'MONTE CARLO',
   health:'HEALTHCARE RESERVE', gainers:'TOP GAINERS', losers:'TOP LOSERS', daymovers:'DAY MOVERS'};
 function dashOrderParse(raw){               // never throws: unreadable, unknown or missing keys fall back to / are appended from the defaults
   const o={rows:DASH_DEFAULT.rows.slice(), tiles:DASH_DEFAULT.tiles.slice()};

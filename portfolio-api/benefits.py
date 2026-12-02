@@ -192,7 +192,7 @@ def run(facts, limits=None, today=None):
                                "why": "triple tax advantage beats every other wrapper"})
     elif not hsa_c:
         out["actions"].append({"level": "info",
-                               "msg": f"Enter the annual HSA contribution to size headroom "
+                               "msg": f"Enter the total annual HSA contribution (yours plus your employer's) to size headroom "
                                       f"(2026 {cov} limit ${hsa_limit:,.0f})."})
 
     # ---- Roth IRA (direct vs backdoor) ----
