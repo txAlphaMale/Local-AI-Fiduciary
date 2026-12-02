@@ -32,12 +32,12 @@ class TestOrderLogic(unittest.TestCase):
     def test_default_puts_net_worth_first_then_spy_then_cost(self):
         d = self.parse(None)
         self.assertEqual(d["rows"], ["letter", "networth", "spy", "cost"])
-        self.assertEqual(len(d["tiles"]), 9)
+        self.assertEqual(len(d["tiles"]), 11)
 
     def test_saved_order_is_kept_and_new_or_missing_keys_are_appended(self):
         d = self.parse('{"rows":["cost","letter"],"tiles":["gainers"]}')
         self.assertEqual(d["rows"], ["cost", "letter", "networth", "spy"])
-        self.assertEqual(d["tiles"][0], "gainers"); self.assertEqual(len(d["tiles"]), 9)
+        self.assertEqual(d["tiles"][0], "gainers"); self.assertEqual(len(d["tiles"]), 11)
 
     def test_garbage_unknown_duplicate_never_breaks(self):
         for raw in (None, "", "{", "[]", "null", '"x"', '{"rows":"abc"}', '{"rows":[1,2,{}]}'):
