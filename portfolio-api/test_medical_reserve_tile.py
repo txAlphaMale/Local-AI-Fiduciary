@@ -88,7 +88,7 @@ class TestSummary(unittest.TestCase):
 
 class TestTile(unittest.TestCase):
     def test_tile_is_registered_ordered_labelled_and_hidden_without_an_hsa(self):
-        for needle in ("health:()=>healthPanel(d)", "'alloc-type','health','mix-hold'", "health:'HEALTHCARE RESERVE'", "if(!(d.hsa_balance>0)) return null;",
+        for needle in ("health:()=>healthPanel(d)", "'alloc-type','health','fire','mc','mix-hold'", "health:'HEALTHCARE RESERVE'", "if(!(d.hsa_balance>0)) return null;",
                        "fetch('/api/hsa')", "fetch('/api/ltc')", "role','progressbar'"):
             self.assertIn(needle, HTML, needle)
         self.assertIn('"hsa_balance": hsa_balance', APP)

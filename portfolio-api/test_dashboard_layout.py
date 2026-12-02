@@ -32,12 +32,12 @@ class TestOrderLogic(unittest.TestCase):
     def test_default_puts_net_worth_first_then_spy_then_cost(self):
         d = self.parse(None)
         self.assertEqual(d["rows"], ["letter", "networth", "spy", "cost"])
-        self.assertEqual(len(d["tiles"]), 9)
+        self.assertEqual(len(d["tiles"]), 11)
 
     def test_saved_order_is_kept_and_new_or_missing_keys_are_appended(self):
         d = self.parse('{"rows":["cost","letter"],"tiles":["gainers"]}')
         self.assertEqual(d["rows"], ["cost", "letter", "networth", "spy"])
-        self.assertEqual(d["tiles"][0], "gainers"); self.assertEqual(len(d["tiles"]), 9)
+        self.assertEqual(d["tiles"][0], "gainers"); self.assertEqual(len(d["tiles"]), 11)
 
     def test_garbage_unknown_duplicate_never_breaks(self):
         for raw in (None, "", "{", "[]", "null", '"x"', '{"rows":"abc"}', '{"rows":[1,2,{}]}'):
@@ -68,3 +68,17 @@ class TestWiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FireAndMonteCarloTiles(unittest.TestCase):
+    def test_tiles_are_registered_labelled_and_draw_from_the_loaded_projection(self):
+        for need in ("'fire','mc'", "fire:'FIRE PROGRESS', mc:'MONTE CARLO'", "fire:()=>firePanel()", "mc:()=>mcPanel()",
+                     "r.progress_pct", "mc.success_pct", "ending_balance_real"):
+            self.assertIn(need, HTML)
+
+    def test_a_saved_order_without_the_new_tiles_still_shows_them(self):
+        self.assertIn("known.filter(k=>seen.indexOf(k)<0)", HTML)
+
+    def test_hsa_label_says_the_total_includes_the_employer(self):
+        self.assertIn("total contribution/yr (you + your employer)", HTML)
+        self.assertIn("total contributions (you + employer)", HTML)
