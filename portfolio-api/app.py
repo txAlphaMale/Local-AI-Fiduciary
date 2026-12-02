@@ -18828,7 +18828,20 @@ def _chat_stream(persona_key, session_id, user_msg, req_id=None, images=None):
         loc_facts = ""                       # asset-location facts the app printed itself (get_asset_location)
         research_any = False                 # get_idea_research was called at all (a ticker OR a sleeve list)
         timing = _new_chat_timing()          # where the time went this turn (RV-007 part A: measure before changing anything)
-        for i in range(CHAT_MAX_ITER):
+        if not images and asset_location.maybe_two_holding_roth_question(user_msg):
+            # RETEST-048: a question naming two holdings and Roth is answered from the app's own figures, so the model is never loaded for it
+            # (a cold reload took about 5 minutes). The same answer the tool path gives, written before any model call.
+            try:
+                _pre = _asset_location_view()
+                _pre_facts = asset_location.facts_text(_pre, user_msg) if asset_location.settles(_pre, user_msg) else ""
+            except Exception:
+                _pre_facts = ""
+            if _pre_facts:
+                yield _sse("tool", {"name": "get_asset_location", "args": {}})
+                yield _sse("tool_done", {"name": "get_asset_location"})
+                loc_facts, loc_done, final_content = _pre_facts, True, _pre_facts
+                yield _sse("token", {"t": _pre_facts})
+        for i in range(0 if loc_done else CHAT_MAX_ITER):
             content_buf = ""
             tool_calls = []
             # Serialize on the GPU — but make the WAIT itself visible + cancellable (RESUME-TRACKER
