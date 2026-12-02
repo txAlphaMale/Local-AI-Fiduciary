@@ -2809,7 +2809,7 @@ function mcPanel(){
   const top=el('div'); top.innerHTML='<b>'+sp+'%</b> <span class="muted">of simulated markets never run out of money</span>'; body.appendChild(top);
   body.appendChild(dashBar(sp,color));
   body.appendChild(el('div',null,'Ending balance (today\'s dollars): median '+usd(eb.p50)+' · weak markets (p10) '+usd(eb.p10)));
-  const w=el('div','muted'); w.style.cssText='font-size:var(--font-size-xs);margin-top:4px;'; w.textContent=(mc.runs?mc.runs+' simulated paths. ':'')+'Above 99% can mean you are underspending. Informational, not advice.'; body.appendChild(w);
+  const w=el('div','muted'); w.style.cssText='font-size:var(--font-size-xs);margin-top:4px;'; w.textContent=(mc.runs?mc.runs+' simulated paths. ':'')+'It is a simulation, so it varies a little between runs; above 99% can mean you are underspending. Informational, not advice.'; body.appendChild(w);
   body.appendChild(dashPlanLink('open PLAN › FI · MONTE CARLO','fi'));
   p.appendChild(body); return p;
 }
@@ -9965,7 +9965,7 @@ function scenarioCreateSubmit(){
     if(!tickers.length){ alert('Select at least one holding to seed, or switch to "start from scratch".'); return; }
     body.seed={tickers:tickers, cash:parseFloat(document.getElementById('sc-seed-cash').value)||0, basis:document.getElementById('sc-seed-basis').value};
   } else {
-    body.cash=parseFloat(document.getElementById('sc-cash').value)||2000;
+    body.cash=parseFloat(document.getElementById('sc-start-cash').value)||2000;
   }
   fetch('/api/paper/scenarios',{method:'POST',headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
     .then(r=>r.json()).then(d=>{
@@ -9986,7 +9986,7 @@ function scenarioCreatePanel(){
     `<div style="margin-bottom:var(--space-2);font-size:var(--font-size-md);">Start `+
     `<select id="sc-mode" ${A('change','scenarioCreateModeToggle')} style="background:var(--color-panel-alt);color:var(--color-text);border:1px solid var(--color-border-strong);border-radius:var(--radius-md);">`+
     `<option value="scratch">from scratch (cash only)</option><option value="seed">seeded from my real holdings</option></select></div>`+
-    `<div id="sc-scratch-fields" style="margin-bottom:var(--space-2);font-size:var(--font-size-md);">Starting cash $<input id="sc-cash" type="number" value="2000" style="width:90px;"/></div>`+
+    `<div id="sc-scratch-fields" style="margin-bottom:var(--space-2);font-size:var(--font-size-md);">Starting cash $<input id="sc-start-cash" type="number" value="2000" style="width:90px;"/></div>`+
     `<div id="sc-seed-fields" style="display:none;margin-bottom:var(--space-2);">`+
       `<div style="margin-bottom:var(--space-2);font-size:var(--font-size-md);">Cost basis <select id="sc-seed-basis" style="background:var(--color-panel-alt);color:var(--color-text);border:1px solid var(--color-border-strong);border-radius:var(--radius-md);"><option value="current">current price (return starts at 0)</option><option value="real">real basis (carry embedded gains)</option></select> &nbsp; Extra cash $<input id="sc-seed-cash" type="number" value="0" style="width:80px;"/></div>`+
       `<div style="margin-bottom:var(--space-2);max-height:120px;overflow:auto;">${_seedTickerBoxes('sc-seedck')}</div>`+

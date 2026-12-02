@@ -82,3 +82,20 @@ class FireAndMonteCarloTiles(unittest.TestCase):
     def test_hsa_label_says_the_total_includes_the_employer(self):
         self.assertIn("total contribution/yr (you + your employer)", HTML)
         self.assertIn("total contributions (you + employer)", HTML)
+
+
+class ScenarioCreateIds(unittest.TestCase):
+    """The goal sliders use the id '<prefix>-cash'. The 'from scratch' starting-cash box once shared 'sc-cash', so the cash-buffer slider read and
+    wrote the starting cash (label '2000%', the slider moved nothing, and the scenario was saved with a 50% buffer after the server's clamp)."""
+    def test_the_starting_cash_box_does_not_share_the_cash_buffer_slider_id(self):
+        self.assertEqual(HTML.count('id="sc-start-cash"'), 1)
+        self.assertEqual(HTML.count('id="sc-cash"'), 0)             # the slider's id is built as `${prefix}-cash` (prefix 'sc')
+        self.assertIn("document.getElementById('sc-start-cash').value", HTML)
+
+    def test_changing_the_risk_mandate_sets_the_slider_not_the_starting_cash(self):
+        i = HTML.index("function scenarioCreateRiskChanged")
+        seg = HTML[i:i + 600]
+        self.assertIn("document.getElementById('sc-cash').value=d.cash_buffer_pct", seg)    # now unambiguous: the slider is the only 'sc-cash'
+
+    def test_monte_carlo_tile_says_it_varies_between_runs(self):
+        self.assertIn("it varies a little between runs", HTML)
