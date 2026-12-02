@@ -264,6 +264,24 @@ COMMENTARY_RULE = (
     "estate reasons). Give NO instruction to buy, sell or move anything.")
 
 
+def _premise_line(named, rule, question):
+    """When the question says 'X gets less/more Roth than Y', say plainly whether the rule's figures bear that out (X and Y = the first two holdings named, in order)."""
+    q = question.upper()
+    order = sorted(named, key=lambda r: re.search(r"(?<![A-Z0-9])" + re.escape(str(r["ticker"]).upper()) + r"(?![A-Z0-9])", q).start())
+    if len(order) < 2:
+        return ""
+    word = "less" if re.search(r"\b(LESS|FEWER|LOWER|SMALLER)\b", q) else ("more" if re.search(r"\b(MORE|GREATER|LARGER|HIGHER|BIGGER)\b", q) else "")
+    if not word:
+        return ""
+    a, b = order[0]["ticker"], order[1]["ticker"]
+    ra, rb = rule[a]["roth"], rule[b]["roth"]
+    m = lambda v: "$" + format(round(v), ",")
+    holds = (ra < rb - 0.5) if word == "less" else (ra > rb + 0.5)
+    if holds:
+        return f"Yes: under the rule {a} gets {word} Roth than {b} ({m(ra)} against {m(rb)})."
+    return f"No: {a} does not get {word} Roth than {b}. Under the rule {a} gets {m(ra)} and {b} gets {m(rb)}."
+
+
 def settles(view, question=""):
     """True when the question names two or more holdings and asks about their Roth space: the app's own figures answer it, so no model comment is added."""
     if not isinstance(view, dict) or (view.get("comparison") or {}).get("status") != "ready":
@@ -286,6 +304,7 @@ def direct_answer(view, question=""):
         now, aft = r["values"]["roth"], rule[r["ticker"]]["roth"]
         word = "more" if aft > now + 0.5 else ("less" if aft < now - 0.5 else "the same")
         lines.append(f"- **{r['ticker']}**: Roth now {m(now)}, under the rule {m(aft)} ({word} Roth).")
+    premise = _premise_line(named, rule, str(question or ""))
     same_class = len({r.get("growth_class") for r in named}) == 1
     same_yield = len({r.get("yield_pct") for r in named}) == 1
     why = ""
@@ -296,5 +315,15 @@ def direct_answer(view, question=""):
         why = f"Same growth class ({named[0].get('growth_class')}); the tie goes to the higher yield, then to what already sits in Roth."
     else:
         why = "The holdings are in different growth classes; the higher class goes to Roth first."
-    return ("**Answer from the app's figures (no model involved):**\n" + "\n".join(lines) + "\n" + why +
+    return ("**Answer from the app's figures (no model involved):**\n" + (premise + "\n" if premise else "") + "\n".join(lines) + "\n" + why +
             " Whatever the question assumed beyond these figures is not shown by the data. This is arithmetic from one rule of thumb, not advice.")
+
+
+def maybe_two_holding_roth_question(question):
+    """Cheap pre-check before any model call: the question mentions Roth and at least two ticker-like words. settles() makes the real decision."""
+    q = str(question or "")
+    if "roth" not in q.lower():
+        return False
+    words = {w for w in re.findall(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9.\-]{0,5}(?![A-Za-z0-9])", q)}
+    words -= {"I", "A", "IRA", "HSA", "ROTH", "MAGI", "IRS", "AND", "OR", "THE", "FIRE", "ACA", "RMD"}
+    return len(words) >= 2
