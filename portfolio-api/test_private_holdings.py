@@ -63,6 +63,12 @@ class Pure(unittest.TestCase):
         self.assertFalse(other["baselined"])
         self.assertEqual(other["seen"], [])
 
+    def test_similar_names(self):
+        self.assertTrue(ph.similar_names("Example Rocket (private)", "Rocket Example (Example Rocket Holdings)"))
+        self.assertTrue(ph.similar_names("Acme Widgets", "Acme Widgets Inc"))
+        self.assertFalse(ph.similar_names("Everyday Checking (...3913)", "Example Rocket (private)"))
+        self.assertFalse(ph.similar_names("", "Example Rocket"))
+
     def test_facts_text_says_at_cost_and_has_no_value_estimate(self):
         e, _ = ph.validate(BODY)
         e, _ = ph.apply_check(e, ph.parse_submissions(SUB, e["cik"]))
@@ -135,6 +141,24 @@ class Wiring(unittest.TestCase):
         self.assertEqual((acct["type"], acct["balance"], acct["holdings_count"]), ("Private holding", 342.5, 0))
         self.assertEqual(app._account_tax_status("Example IRA Rocket (private, at cost)", "Private holding"), "na")     # even a name with 'IRA' is not an IRA
         self.assertEqual(d["private_holdings"]["total_cost"], 342.5)
+
+    def test_carry_off_adds_nothing_to_net_worth_but_still_watches_filings(self):
+        r = asyncio.run(app.post_private_holdings(Req("a", dict(BODY, carry=False))))
+        self.assertFalse(r["entry"]["carry"])
+        self.assertEqual(len(r["entry"]["filings"]), 3)
+        d = app._apply_private_holdings({"accounts": [{"name": "Example Rocket Equity", "type": "Equity", "balance": 342.5, "is_asset": True, "include_nw": True}],
+                                         "net_worth": 342.5, "total_assets": 342.5, "total_liabilities": 0.0})
+        self.assertEqual(d["net_worth"], 342.5)                                  # not counted twice
+        self.assertFalse([a for a in d["accounts"] if a.get("private")])
+        self.assertEqual(d["private_holdings"]["total_cost"], 0)
+        self.assertEqual(d["private_holdings"]["possible_overlap"], [])         # no warning once it is switched off
+        self.assertIn("adds nothing to net worth", app.get_private_holdings()["facts"])
+
+    def test_default_is_to_count_it_and_a_reordered_name_is_still_caught_as_overlap(self):
+        self.add()
+        d = app._apply_private_holdings({"accounts": [{"name": "Rocket Example (Example Rocket Holdings)", "type": "Equity", "balance": 342.5, "is_asset": True, "include_nw": True}],
+                                         "net_worth": 342.5, "total_assets": 342.5, "total_liabilities": 0.0})
+        self.assertEqual(d["private_holdings"]["possible_overlap"], ["Example Rocket (private)"])
 
     def test_a_similar_synced_account_is_reported_as_possible_double_counting(self):
         self.add()
