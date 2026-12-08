@@ -675,6 +675,30 @@ def recent_8k(ticker, days=30, limit=4):
     return out
 
 
+def search_entities(query, limit=8):
+    """Find SEC registrants by name (EDGAR's own type-ahead): [{'name','cik'}]. Works for companies with no ticker (crowdfunding / Regulation A issuers).
+    Only the typed company name is sent. Returns [] when nothing matches; raises on a network or SEC error so the caller can say so."""
+    q = re.sub(r"\s+", " ", str(query or "")).strip()[:80]
+    if len(q) < 3:
+        return []
+    r = _get("https://efts.sec.gov/LATEST/search-index", params={"keysTyped": q}, headers=_headers(), timeout=30)
+    r.raise_for_status()
+    out = []
+    for h in (((r.json() or {}).get("hits") or {}).get("hits") or [])[:limit]:
+        src = h.get("_source") or {}
+        cik = re.sub(r"\D", "", str(h.get("_id") or ""))
+        if cik and src.get("entity"):
+            out.append({"name": str(src["entity"])[:120], "cik": cik.zfill(10)})
+    return out
+
+
+def submissions(cik):
+    """The issuer's EDGAR submissions record (recent filings), as JSON. Raises on a network or SEC error."""
+    r = _get(f"https://data.sec.gov/submissions/CIK{str(cik).zfill(10)}.json", headers=_headers(), timeout=30)
+    r.raise_for_status()
+    return r.json() or {}
+
+
 def _fetch_form4_xml(cik_i, accnd):
     """Fetch the raw ownership XML for one Form 4 accession folder (via its index.json).
     Returns the XML text of the ownershipDocument, or None. Skips the xslF345 rendered variant."""

@@ -61,6 +61,7 @@ import plan_timeline  # year-by-year plan table assembled from the engines above
 import notices   # RV-T1 standard notice wording
 import taxreturn   # RV-T3 filed-return reader (rules, not a model; numbers only)
 import asset_location   # RV-T4 asset-location view (pure)
+import private_holdings  # privately held investments carried at cost + SEC filing watch (pure)
 import household_report   # RV-T5 quarterly household report (pure composition of existing engines)
 import lifemap       # LIFE MAP: which life topics need attention at this stage (config-driven)
 import leverage    # asset-backed borrowing, ruin-model-first (G6) — margin-call sim + borrow-vs-sell
@@ -2510,6 +2511,7 @@ _JOB_KINDS = {
     "backtest":      ("Decision backtest vs SPY",  False, lambda: _do_backtest()),
     "narrative":     ("State-of-the-Wealth brief", True,  lambda: _do_narrative()),
     "household_report": ("Quarterly household report", False, lambda: _do_household_report()),
+    "private_filings": ("SEC filings for private holdings", False, lambda: _do_private_filings()),
     "knowledge_reindex": ("Knowledge reindex",     True,  lambda: knowledge.ensure_index(force=True)),
     "earnings_brief": ("Post-earnings brief refresh", True, lambda: _do_earnings_brief()),
     "universe":      ("Universe & first screen",   False, lambda: _do_universe()),
@@ -2809,7 +2811,7 @@ def get_jobs():
 # re-read every minute, so edits take effect without a restart.
 INTERNAL_SCHEDULER = os.environ.get("INTERNAL_SCHEDULER", "1").lower() in ("1", "true", "yes", "on")
 SCHEDULE_FILE = os.environ.get("SCHEDULE_FILE", "/data/schedule.json")
-_SCHEDULE_ORDER = ["scout", "universe", "market_data", "signals", "analysis", "discovery", "opportunities", "rebalance", "retirement", "strategist", "backtest", "narrative", "household_report"]
+_SCHEDULE_ORDER = ["scout", "universe", "market_data", "signals", "analysis", "discovery", "opportunities", "rebalance", "retirement", "strategist", "backtest", "narrative", "household_report", "private_filings"]
 _SCHEDULE_DEFAULTS = {
     # Inside the 01:00-06:00 scavenging window (Jason 2026-11-12); after SEC rebuilds its bulk file (~2 a.m. Central).
     "scout":         {"label": "Scout notes for sleeve candidates (idea scavenger)", "hour": 1, "minute": 30, "dom": "*", "dow": "*", "cadence": "daily"},
@@ -2825,6 +2827,7 @@ _SCHEDULE_DEFAULTS = {
     "backtest":      {"label": "Decision backtest vs SPY",      "hour": 20, "minute": 0, "dom": "*", "dow": "6", "cadence": "weekly · Sunday"},
     "narrative":     {"label": "State-of-the-Wealth brief",     "hour":  7, "minute": 30, "dom": "*", "dow": "0", "cadence": "weekly · Monday"},
     "household_report": {"label": "Quarterly household report",  "hour":  9, "minute": 0, "dom":  1,  "dow": "*", "cadence": "quarterly · 1st of Jan, Apr, Jul, Oct"},
+    "private_filings": {"label": "SEC filings for private holdings", "hour":  6, "minute": 30, "dom": "*", "dow": "*", "cadence": "daily"},
 }
 def _read_schedule():
     """Defaults with saved hour/minute overrides merged on top (validated 0-23 / 0-59)."""
@@ -3950,6 +3953,7 @@ def build():
         d = _merge_manual_holdings(d)
     d = _apply_manual_liabilities(d)   # 2026-07-30 -- overlay hand-entered loans/credit cards
                                        # (see the "Manual liability accounts" section below)
+    d = _apply_private_holdings(d)     # privately held investments carried at cost (see "Private holdings" below)
     d["portfolio_provider"] = p   # 2026-07-24 -- lets the frontend know which provider is active
                                   # (e.g. to badge the HOLDINGS panel as live vs. staged-but-inactive)
     _snapshot_value(d)          # record today's value for the accruing risk-metrics history
@@ -11491,6 +11495,215 @@ def _apply_manual_liabilities(d):
 
 
 
+# ============ Private holdings (2026-12-08, Jason): a crowdfunding / Regulation A+ stake with no ticker and no quote ============
+# Carried AT COST in net worth (shares x price paid + fees), flagged illiquid, kept out of every trading and rebalancing engine (its account type
+# 'Private holding' is "na" for tax-status bucketing). The issuer's SEC filings are watched daily; a new one raises a push, an e-mail (the existing
+# reminders channel) and a dashboard chip until the administrator marks it reviewed. A new offering price is shown, never applied by itself.
+PRIVATE_FILE = os.environ.get("PRIVATE_HOLDINGS_FILE", "/data/private-holdings.json")
+_ph_lock = threading.Lock()
+
+
+def _ph_read():
+    try:
+        d = store.read_json_strict(PRIVATE_FILE)
+    except Exception:
+        d = None
+    return [e for e in (d if isinstance(d, list) else []) if isinstance(e, dict) and e.get("id")]
+
+
+def _ph_write(entries):
+    store.write_json(PRIVATE_FILE, entries)
+    _cache["data"] = None          # the net-worth line and the dashboard chip follow at once
+
+
+def _apply_private_holdings(d):
+    """Overlay the private holdings onto whichever provider built `d`, once, at the end of build(): one balance-only asset account per holding at COST,
+    and d['private_holdings'] (the summary the page and the chat tool read). Never raises."""
+    try:
+        entries = _ph_read()
+        d["private_holdings"] = private_holdings.summary(entries)
+        if not entries:
+            return d
+        accounts = d.get("accounts") or []
+        taken = {_inst_key(a.get("name")) for a in accounts}
+        added, overlap = 0.0, []
+        for e in entries:
+            c = private_holdings.cost(e)
+            if c <= 0:
+                continue
+            key = _inst_key(e["name"])
+            if key and any(key in t or (t and t in key) for t in taken):
+                overlap.append(e["name"])          # the same money may already be in an account the provider syncs
+            accounts.append({"id": "private:" + e["id"], "name": f"{e['name']} (private, at cost)", "institution": e.get("platform") or "Private",
+                             "type": "Private holding", "balance": c, "holdings_count": 0, "is_asset": True, "include_nw": True,
+                             "manual": True, "private": True})
+            added += c
+        d["private_holdings"]["possible_overlap"] = overlap
+        if added:
+            d["accounts"] = accounts
+            d["account_count"] = len(accounts)
+            d["total_assets"] = round((d.get("total_assets") or 0) + added, 2)
+            d["net_worth"] = round((d.get("net_worth") or 0) + added, 2)
+    except Exception as ex:
+        print(f"[portfolio] private holdings could not be applied: {type(ex).__name__}: {_errref(ex)}", flush=True)
+    return d
+
+
+def _ph_check_one(e):
+    """-> (entry, newly found filings). A failed check keeps the old filing state and records the failure."""
+    try:
+        sub = edgar.submissions(e["cik"])
+        e2, new = private_holdings.apply_check(e, private_holdings.parse_submissions(sub, e["cik"]))
+        if not e2.get("issuer") and sub.get("name"):
+            e2["issuer"] = str(sub["name"])[:120]
+        return e2, new
+    except Exception as ex:
+        e2 = dict(e)
+        e2["last_checked"] = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        e2["last_error"] = f"could not read the SEC record ({type(ex).__name__}, ref {_errref(ex)})"[:200]
+        return e2, []
+
+
+def _do_private_filings():
+    """Scheduled job (daily) and RUN NOW: check every linked issuer; one reminder per issuer with something new."""
+    checked, found = 0, 0
+    with _ph_lock:
+        entries = _ph_read()
+        out, alerts = [], []
+        for e in entries:
+            if e.get("cik"):
+                e2, new = _ph_check_one(e)
+                checked += 1
+                found += len(new)
+                if new:
+                    alerts.append((e2, new))
+                out.append(e2)
+            else:
+                out.append(e)
+        if entries:
+            _ph_write(out)
+    for e2, new in alerts:
+        try:
+            kinds = ", ".join(sorted({f"Form {f['form']} ({f['meaning']})" for f in new}))
+            notifications.notify_reminder("New SEC filing for a private holding",
+                                          f"{e2.get('issuer') or e2['name']}: {kinds}, filed {max(f['date'] for f in new)}. Open HOLDINGS > PRIVATE HOLDINGS.")
+        except Exception:
+            pass
+    return {"checked": checked, "new": found}
+
+
+@app.post("/api/run-private-filings")
+def run_private_filings_ep():
+    jid, created = _enqueue("private_filings", source="api")
+    return {"ok": True, "job_id": jid, "created": created}
+
+
+def _ph_admin(request):
+    user = _require_admin(request)
+    return user, (None if user else JSONResponse({"error": "admin only"}, status_code=403))
+
+
+@app.get("/api/private-holdings")
+def get_private_holdings_ep():
+    return private_holdings.summary(_ph_read())
+
+
+@app.post("/api/private-holdings/search")
+async def post_private_holdings_search(request: Request):
+    _u, err = _ph_admin(request)
+    if err:
+        return err
+    body = await request.json()
+    try:
+        return {"matches": edgar.search_entities((body or {}).get("q"))}
+    except Exception as ex:
+        return JSONResponse({"error": f"The SEC search could not be reached (ref {_errref(ex)})."}, status_code=502)
+
+
+@app.post("/api/private-holdings")
+async def post_private_holdings(request: Request):
+    """Add or edit one holding. Body: name, shares, price_paid, fees, platform, account, notes, cik, issuer, and id when editing. Linking an issuer runs the
+    first filing check at once (it records what already exists and alerts on nothing)."""
+    _u, err = _ph_admin(request)
+    if err:
+        return err
+    body = await request.json()
+    with _ph_lock:
+        entries = _ph_read()
+        old = next((e for e in entries if e["id"] == (body or {}).get("id")), None)
+        if old is None and len(entries) >= private_holdings.MAX_ENTRIES:
+            return JSONResponse({"error": f"At most {private_holdings.MAX_ENTRIES} private holdings."}, status_code=400)
+        e, errors = private_holdings.validate(body, old)
+        if errors:
+            return JSONResponse({"ok": False, "errors": errors}, status_code=400)
+        if e["cik"] and not e.get("baselined"):
+            e, _new = _ph_check_one(e)
+        entries = [x for x in entries if x["id"] != e["id"]] + [e]
+        _ph_write(entries)
+    audit.emit("private_holding.saved", request=request, actor=request.session.get("uid"), resource="/api/private-holdings",
+               detail={"id": e["id"], "linked_issuer": bool(e["cik"]), "edited": old is not None})
+    return {"ok": True, "entry": private_holdings.public(e)}
+
+
+@app.delete("/api/private-holdings/{pid}")
+async def delete_private_holding(pid: str, request: Request):
+    _u, err = _ph_admin(request)
+    if err:
+        return err
+    with _ph_lock:
+        entries = _ph_read()
+        keep = [e for e in entries if e["id"] != pid]
+        if len(keep) == len(entries):
+            return JSONResponse({"error": "no such holding"}, status_code=404)
+        _ph_write(keep)
+    audit.emit("private_holding.deleted", request=request, actor=request.session.get("uid"), resource="/api/private-holdings", detail={"id": pid})
+    return {"ok": True}
+
+
+@app.post("/api/private-holdings/{pid}/check")
+def post_private_holding_check(pid: str, request: Request):
+    _u, err = _ph_admin(request)
+    if err:
+        return err
+    with _ph_lock:
+        entries = _ph_read()
+        cur = next((e for e in entries if e["id"] == pid), None)
+        if cur is None:
+            return JSONResponse({"error": "no such holding"}, status_code=404)
+        if not cur.get("cik"):
+            return JSONResponse({"error": "Link the SEC issuer first."}, status_code=400)
+        e2, new = _ph_check_one(cur)
+        _ph_write([e2 if e["id"] == pid else e for e in entries])
+    return {"ok": True, "new": len(new), "entry": private_holdings.public(e2)}
+
+
+@app.post("/api/private-holdings/{pid}/reviewed")
+def post_private_holding_reviewed(pid: str, request: Request):
+    _u, err = _ph_admin(request)
+    if err:
+        return err
+    with _ph_lock:
+        entries = _ph_read()
+        cur = next((e for e in entries if e["id"] == pid), None)
+        if cur is None:
+            return JSONResponse({"error": "no such holding"}, status_code=404)
+        e2 = private_holdings.mark_reviewed(cur)
+        _ph_write([e2 if e["id"] == pid else e for e in entries])
+    audit.emit("private_holding.reviewed", request=request, actor=request.session.get("uid"), resource="/api/private-holdings", detail={"id": pid})
+    return {"ok": True, "entry": private_holdings.public(e2)}
+
+
+def get_private_holdings():
+    """Chat tool: the household's private holdings (carried at cost) and the SEC filings being watched for them. Read-only."""
+    summ = private_holdings.summary(_ph_read())
+    if not summ["entries"]:
+        return {"count": 0, "note": "No private holdings are recorded. They are added in HOLDINGS > PRIVATE HOLDINGS."}
+    return {"count": summ["count"], "total_cost": summ["total_cost"], "new_filings": summ["new_filings"], "facts": private_holdings.facts_text(summ),
+            "how_to_answer": ("Report what 'facts' says. These holdings have NO market price: they are carried at cost, and a new offering price in a filing is what the company "
+                              "asks, not what the shares could be sold for. The app lists filings by form and date but has NOT read their contents, so never describe what a filing says "
+                              "beyond the plain meaning given. Never estimate a value or a return. Do not tell the user to buy, sell or hold. Point the user to HOLDINGS > PRIVATE HOLDINGS.")}
+
+
 # ---- TASK-008 endpoints. All admin-only and each checks for itself (the global gate lets viewers do every GET); the writes are
 # also absent from the viewer write allowlist. Viewers see the EFFECT (cost/gain with a manual marker) in the dashboard payload they
 # already read, but not the register, the editor lines, the template or the import. Audit detail: institution/account/ticker/count
@@ -15066,6 +15279,8 @@ def _account_tax_status(name, atype, subtype=None):
     `subtype` is the provider's own account subtype when it sends one (Monarch: "Roth IRA", "IRA", "401k", "HSA", "Brokerage", ...). A
     tax-advantaged subtype is more specific than a name that merely mentions IRA (2026-11-10: "IRA BROKERAGE CASH" synced from a Roth IRA's
     cash sweep read as a traditional IRA), so it wins; any other subtype (Checking, Brokerage, none) falls through to the name rules."""
+    if atype == "Private holding":
+        return "na"               # a private stake carried at cost holds no locatable securities (and its name must never read as an IRA)
     n = (name or "").upper()
     st = (subtype or "").upper()
     # Dedicated education money (529 plans, Coverdell accounts) is its own status: it is not retirement money, so every retirement,
@@ -18070,6 +18285,7 @@ FIDUCIARY_PROMPT = (
     "(sector/beta/concentration), get_rebalance (IPS sleeve drift), get_risk_metrics (realized vol / "
     "drawdown / Sharpe), get_retirement and get_income_plan (long-range plan, Monte Carlo, glide path), "
     "get_asset_location (which holding sits in which kind of account, its tax character and the yearly tax drag; report its figures and stated rules, never tell the user to buy or sell), "
+    "get_private_holdings (privately held investments with no market price, carried at cost, and the SEC filings watched for them; report its facts, never estimate a value), "
     "get_plan_timeline (the year-by-year table: taxes, Roth conversions, required distributions, ACA and Medicare years, one deterministic path; "
     "report its flags in its own words, never add a reason the table does not give, and always end by pointing the user to PLAN > TIMELINE for the full table), "
     "get_tax_audit (tax-loss-harvesting + asset-location), get_aca (ACA/MAGI subsidy + cliff), "
@@ -18164,6 +18380,11 @@ FIDUCIARY_TOOLS = [
                        "or Medicare surcharge, shortfall and the end balance, plus lifetime totals and flagged years. Deterministic, real dollars; "
                        "the Monte Carlo (get_retirement) covers uncertainty. Short rows only; optional years = how many years from now (default 10).",
         "parameters": {"type": "object", "properties": {"years": {"type": "integer", "description": "Years from now to show, 1 to 70. Default 10."}}}}},
+    {"type": "function", "function": {"name": "get_private_holdings",
+        "description": "Privately held investments (crowdfunding or Regulation A+ stakes with no ticker or quote): shares, price paid, cost (carried at cost) and the SEC "
+                       "filings being watched for the issuer, with any new ones. Use it for questions like 'what private investments do I hold?', 'has that company filed anything new?' "
+                       "or 'what is my crowdfunding investment worth?'. There is no market value: report cost and the filings, never a guess.",
+        "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {"name": "get_asset_location",
         "description": "Asset location: which holding sits in which kind of account (taxable / pre-tax / Roth / HSA), each holding's tax character, the "
                        "estimated yearly tax drag of the current placement, and one rule-of-thumb comparison with what moving would cost in tax. Use it for questions "
@@ -18373,6 +18594,7 @@ def _fiduciary_dispatch(name, args):
         if name == "get_risk_metrics":    return get_risk_metrics()
         if name == "get_retirement":      return get_retirement()
         if name == "get_asset_location":  return _asset_location_view()
+        if name == "get_private_holdings":  return get_private_holdings()
         if name == "get_plan_timeline":
             inp, notes = _timeline_inputs()
             if not inp["start_age"]:
