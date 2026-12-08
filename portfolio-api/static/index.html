@@ -2511,6 +2511,9 @@ function cockpitPanel(){
               tip:DISCO.fetch_error||'Tavily news could not be refreshed'});
     }
   }
+  { const ph=(typeof DATA!=='undefined'&&DATA&&DATA.private_holdings)||null;
+    if(ph&&ph.new_filings>0){ const nm=(ph.entries||[]).filter(x=>x.new_count>0).map(x=>x.name).join(', ');
+      A.push({sev:'warn',cat:'PRIVATE HOLDING',msg:ph.new_filings+' new SEC filing'+(ph.new_filings===1?'':'s'),tab:'holdings',tip:nm+' — open HOLDINGS > PRIVATE HOLDINGS to review'}); } }
   if(RETIRE && !RETIRE.error && RETIRE.monte_carlo && RETIRE.monte_carlo.success_pct!=null){
     const sp=RETIRE.monte_carlo.success_pct;
     A.push({sev: sp>=80?'ok':(sp>=60?'info':'warn'), cat:'FIRE', msg:sp+'% success', tab:'plan', subtab:'fi'});
@@ -3742,7 +3745,7 @@ const SCHEDULE_RUN_ENDPOINTS = {
   analysis: '/api/run-analysis', discovery: '/api/run-discovery',
   opportunities: '/api/run-opportunities', rebalance: '/api/run-rebalance',
   retirement: '/api/run-retirement', strategist: '/api/run-strategist', universe: '/api/run-universe', scout: '/api/run-scout', market_data: '/api/run-market-data', signals: '/api/run-signals',
-  backtest: '/api/run-backtest', narrative: '/api/run-narrative', household_report: '/api/run-household-report'};
+  backtest: '/api/run-backtest', narrative: '/api/run-narrative', household_report: '/api/run-household-report', private_filings: '/api/run-private-filings'};
 function runScheduleNow(kind, btn){
   const url=SCHEDULE_RUN_ENDPOINTS[kind];
   if(!url){ alert('No manual trigger wired for "'+kind+'" yet.'); return; }
@@ -7362,8 +7365,65 @@ function saveSecrets(){
 // always reachable as a top-level tab regardless of DATA/provider health — see load()'s d.error
 // branch, which fetches this even when the active provider itself is down.
 // ============================================================================
+// PRIVATE HOLDINGS (2026-12-08, Jason): a crowdfunding / Regulation A+ stake with no ticker or quote. Carried AT COST; the issuer's SEC filings are watched daily.
+const PRIV={editId:null, matches:null, msg:'', busy:false, form:{}};
+function privApi(path,method,body){
+  return fetch(path,{method:method||'GET',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,credentials:'same-origin'})
+    .then(r=>r.json().catch(()=>({})).then(j=>({ok:r.ok,j})));
+}
+function privReload(){ PRIV.busy=false; load(false); }
+function privatePanel(){
+  const ph=(DATA&&DATA.private_holdings)||{entries:[],count:0,total_cost:0,new_filings:0};
+  const admin=isAdmin_(), usd=n=>'$'+(Math.round(n*100)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+  const p=el('div','panel'); p.appendChild(el('div','ph','PRIVATE HOLDINGS · NO MARKET PRICE'));
+  const intro=el('div','muted'); intro.style.cssText='font-size:var(--font-size-sm);line-height:1.5;margin-bottom:var(--space-2);';
+  intro.textContent='Investments with no ticker and no quote, such as a crowdfunding or Regulation A+ stake. Net worth carries each at COST (shares × price paid + fees). A new offering price is shown but never applied: it is what the company asks, not what the shares could sell for. Link the company to its SEC record and the app checks its filings daily and tells you (push, e-mail and the dashboard strip) when a new one appears. It lists filings; it does not read them.';
+  p.appendChild(intro);
+  if((ph.possible_overlap||[]).length){ const w=el('div','neg'); w.style.cssText='font-size:var(--font-size-sm);margin-bottom:var(--space-2);'; w.textContent='⚠ Possible double counting: an account your provider syncs has a similar name to '+ph.possible_overlap.join(', ')+'. Count this holding in one place only.'; p.appendChild(w); }
+  if(!ph.entries.length){ p.appendChild(el('div','muted','No private holdings recorded.')); }
+  ph.entries.forEach(e=>{
+    const box=el('div'); box.style.cssText='border-top:1px solid var(--color-border-strong);padding:var(--space-2) 0;font-size:var(--font-size-sm);line-height:1.5;';
+    const head=el('div'); head.innerHTML='<b>'+escHtml(e.name)+'</b> · '+e.shares.toLocaleString()+' shares at $'+e.price_paid+(e.fees?' + '+usd(e.fees)+' fees':'')+' · <b>cost '+usd(e.cost)+'</b> <span class="muted">(at cost'+(e.platform?' · '+escHtml(e.platform):'')+(e.account?' · '+escHtml(e.account):'')+')</span>'; box.appendChild(head);
+    const st=el('div','muted'); st.style.cssText='font-size:var(--font-size-xs);';
+    st.textContent=e.cik?('Watching SEC filings for '+(e.issuer||e.name)+' (CIK '+e.cik+') · last checked '+(e.last_checked?new Date(e.last_checked).toLocaleString():'never')+(e.last_error?' · '+e.last_error:'')):'No SEC issuer linked, so no filings are watched. Use EDIT to link one.';
+    box.appendChild(st);
+    (e.filings||[]).slice(0,6).forEach(f=>{ const r=el('div'); r.style.cssText='font-size:var(--font-size-xs);margin-top:2px;';
+      r.innerHTML=(f.new?'<b class="neg">NEW</b> ':'')+escHtml(f.date)+' · Form '+escHtml(f.form)+' — '+escHtml(f.meaning)+' <span class="muted">('+escHtml(f.why)+')</span> <a href="'+escHtml(f.url)+'" target="_blank" rel="noopener noreferrer">open on SEC.gov</a>'; box.appendChild(r); });
+    if(admin){ const bar=el('div'); bar.style.cssText='display:flex;gap:var(--space-2);margin-top:var(--space-2);flex-wrap:wrap;';
+      const mk=(t,fn)=>{ const b=el('button','mut-btn',t); b.style.cssText='font-size:var(--font-size-sm);padding:1px 8px;'; b.onclick=fn; bar.appendChild(b); return b; };
+      if(e.cik) mk('CHECK NOW',()=>{ privApi('/api/private-holdings/'+e.id+'/check','POST',{}).then(({ok,j})=>{ PRIV.msg=ok?('Checked: '+j.new+' new filing(s).'):(j.error||'The check failed.'); privReload(); }); });
+      if(e.new_count) mk('MARK REVIEWED',()=>{ privApi('/api/private-holdings/'+e.id+'/reviewed','POST',{}).then(()=>privReload()); });
+      mk('EDIT',()=>{ PRIV.editId=e.id; PRIV.form={name:e.name,shares:e.shares,price_paid:e.price_paid,fees:e.fees||'',platform:e.platform,account:e.account,cik:e.cik,issuer:e.issuer}; PRIV.matches=null; render(); });
+      mk('REMOVE',()=>{ if(confirm('Remove '+e.name+' from your private holdings? This does not touch anything at '+(e.platform||'the platform')+'.')) privApi('/api/private-holdings/'+e.id,'DELETE').then(()=>privReload()); });
+      box.appendChild(bar); }
+    p.appendChild(box);
+  });
+  if(ph.entries.length) p.appendChild(el('div',null,'Total carried at cost: <b>'+usd(ph.total_cost)+'</b>'));
+  if(PRIV.msg){ const m=el('div','muted',escHtml(PRIV.msg)); m.style.cssText='margin-top:4px;'; p.appendChild(m); }
+  if(!admin){ p.appendChild(el('div','muted','Only the account owner can add or change private holdings.')); return p; }
+  const f=PRIV.form, fm=el('div'); fm.style.cssText='border-top:1px solid var(--color-border-strong);margin-top:var(--space-3);padding-top:var(--space-2);font-size:var(--font-size-sm);';
+  fm.appendChild(el('div','ph',PRIV.editId?'EDIT PRIVATE HOLDING':'ADD A PRIVATE HOLDING'));
+  const inp=(key,ph2,w,type)=>{ const i=document.createElement('input'); i.type=type||'text'; i.placeholder=ph2; i.value=f[key]==null?'':f[key]; i.style.cssText='width:'+w+'px;margin-right:8px;margin-bottom:4px;'; if(type==='number') i.step='any'; i.oninput=()=>{ f[key]=i.value; }; return i; };
+  const r1=el('div'); r1.append('Company ',inp('name','e.g. company name',200),' Shares ',inp('shares','100',80,'number'),' Price paid per share $',inp('price_paid','2.50',70,'number'),' Fees $',inp('fees','0',60,'number')); fm.appendChild(r1);
+  const r2=el('div'); r2.append('Platform ',inp('platform','e.g. crowdfunding site',140),' Account note ',inp('account','optional',140)); fm.appendChild(r2);
+  const r3=el('div'); r3.style.cssText='margin:4px 0;';
+  const find=el('button','mut-btn','FIND ON SEC EDGAR'); find.style.cssText='font-size:var(--font-size-sm);padding:1px 8px;';
+  find.onclick=()=>{ if(!(f.name||'').trim()){ PRIV.msg='Type the company name first.'; render(); return; } PRIV.msg='Searching the SEC…'; render();
+    privApi('/api/private-holdings/search','POST',{q:f.name}).then(({ok,j})=>{ PRIV.matches=ok?(j.matches||[]):[]; PRIV.msg=ok?((j.matches||[]).length?'Pick the company below.':'No match. Try fewer words, or type the SEC number (CIK) yourself.'):(j.error||'The SEC search failed.'); render(); }); };
+  r3.append(find,' '); r3.append(' SEC number (CIK) ',inp('cik','10 digits, optional',110)); if(f.issuer){ r3.appendChild(el('span','muted','linked: '+escHtml(f.issuer))); } fm.appendChild(r3);
+  (PRIV.matches||[]).forEach(m=>{ const b=el('button','mut-btn',escHtml(m.name)+' · CIK '+m.cik); b.style.cssText='display:block;font-size:var(--font-size-sm);margin:2px 0;text-align:left;'; b.onclick=()=>{ f.cik=m.cik; f.issuer=m.name; PRIV.matches=null; PRIV.msg='Linked '+m.name+'. Save to start watching its filings.'; render(); }; fm.appendChild(b); });
+  const sv=el('button','mut-btn',PRIV.editId?'✓ SAVE CHANGES':'✓ ADD'); sv.style.cssText='margin-right:8px;';
+  sv.onclick=()=>{ if(PRIV.busy) return; PRIV.busy=true; const body=Object.assign({},f,PRIV.editId?{id:PRIV.editId}:{});
+    privApi('/api/private-holdings','POST',body).then(({ok,j})=>{ PRIV.busy=false; if(!ok){ PRIV.msg=(j.errors||[j.error||'Could not save.']).join(' '); render(); return; }
+      PRIV.msg='Saved.'+(j.entry&&j.entry.cik?' The first filing check recorded what already exists; only later filings will alert you.':''); PRIV.editId=null; PRIV.form={}; PRIV.matches=null; load(false); }); };
+  fm.appendChild(sv);
+  if(PRIV.editId||Object.keys(f).length){ const cn=el('button',null,'cancel'); cn.onclick=()=>{ PRIV.editId=null; PRIV.form={}; PRIV.matches=null; PRIV.msg=''; render(); }; fm.appendChild(cn); }
+  p.appendChild(fm); return p;
+}
+
 function holdingsContent(){
   const wrap=el('div');
+  wrap.appendChild(privatePanel());
   const h=HOLDCSV||{rows:[],active_provider:'csv',type_hints:['Stock','ETF','Mutual Fund','Bond','Cash','Real Estate','Other']};
   if(h.active_provider!=='csv'){
     const banner=el('div'); banner.style.cssText='background:rgba(224,98,58,0.12);border:1px solid var(--color-border-strong);border-radius:var(--radius-md);padding:var(--space-3);margin-bottom:var(--space-3);font-size:var(--font-size-sm);';
