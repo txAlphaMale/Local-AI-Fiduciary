@@ -7379,11 +7379,11 @@ function privatePanel(){
   const intro=el('div','muted'); intro.style.cssText='font-size:var(--font-size-sm);line-height:1.5;margin-bottom:var(--space-2);';
   intro.textContent='Investments with no ticker and no quote, such as a crowdfunding or Regulation A+ stake. Net worth carries each at COST (shares × price paid + fees). A new offering price is shown but never applied: it is what the company asks, not what the shares could sell for. Link the company to its SEC record and the app checks its filings daily and tells you (push, e-mail and the dashboard strip) when a new one appears. It lists filings; it does not read them.';
   p.appendChild(intro);
-  if((ph.possible_overlap||[]).length){ const w=el('div','neg'); w.style.cssText='font-size:var(--font-size-sm);margin-bottom:var(--space-2);'; w.textContent='⚠ Possible double counting: an account your provider syncs has a similar name to '+ph.possible_overlap.join(', ')+'. Count this holding in one place only.'; p.appendChild(w); }
+  if((ph.possible_overlap||[]).length){ const w=el('div','neg'); w.style.cssText='font-size:var(--font-size-sm);margin-bottom:var(--space-2);'; w.textContent='⚠ Possible double counting: an account your provider syncs has a similar name to '+ph.possible_overlap.join(', ')+'. Count this money in one place only: edit the holding and untick COUNT IN NET WORTH, or remove the other account.'; p.appendChild(w); }
   if(!ph.entries.length){ p.appendChild(el('div','muted','No private holdings recorded.')); }
   ph.entries.forEach(e=>{
     const box=el('div'); box.style.cssText='border-top:1px solid var(--color-border-strong);padding:var(--space-2) 0;font-size:var(--font-size-sm);line-height:1.5;';
-    const head=el('div'); head.innerHTML='<b>'+escHtml(e.name)+'</b> · '+e.shares.toLocaleString()+' shares at $'+e.price_paid+(e.fees?' + '+usd(e.fees)+' fees':'')+' · <b>cost '+usd(e.cost)+'</b> <span class="muted">(at cost'+(e.platform?' · '+escHtml(e.platform):'')+(e.account?' · '+escHtml(e.account):'')+')</span>'; box.appendChild(head);
+    const head=el('div'); head.innerHTML='<b>'+escHtml(e.name)+'</b> · '+e.shares.toLocaleString()+' shares at $'+e.price_paid+(e.fees?' + '+usd(e.fees)+' fees':'')+' · <b>cost '+usd(e.cost)+'</b> <span class="muted">(at cost'+(e.carry===false?' · counted in your provider\'s account, not added again':'')+(e.platform?' · '+escHtml(e.platform):'')+(e.account?' · '+escHtml(e.account):'')+')</span>'; box.appendChild(head);
     const st=el('div','muted'); st.style.cssText='font-size:var(--font-size-xs);';
     st.textContent=e.cik?('Watching SEC filings for '+(e.issuer||e.name)+' (CIK '+e.cik+') · last checked '+(e.last_checked?new Date(e.last_checked).toLocaleString():'never')+(e.last_error?' · '+e.last_error:'')):'No SEC issuer linked, so no filings are watched. Use EDIT to link one.';
     box.appendChild(st);
@@ -7393,7 +7393,7 @@ function privatePanel(){
       const mk=(t,fn)=>{ const b=el('button','mut-btn',t); b.style.cssText='font-size:var(--font-size-sm);padding:1px 8px;'; b.onclick=fn; bar.appendChild(b); return b; };
       if(e.cik) mk('CHECK NOW',()=>{ privApi('/api/private-holdings/'+e.id+'/check','POST',{}).then(({ok,j})=>{ PRIV.msg=ok?('Checked: '+j.new+' new filing(s).'):(j.error||'The check failed.'); privReload(); }); });
       if(e.new_count) mk('MARK REVIEWED',()=>{ privApi('/api/private-holdings/'+e.id+'/reviewed','POST',{}).then(()=>privReload()); });
-      mk('EDIT',()=>{ PRIV.editId=e.id; PRIV.form={name:e.name,shares:e.shares,price_paid:e.price_paid,fees:e.fees||'',platform:e.platform,account:e.account,cik:e.cik,issuer:e.issuer}; PRIV.matches=null; render(); });
+      mk('EDIT',()=>{ PRIV.editId=e.id; PRIV.form={name:e.name,shares:e.shares,price_paid:e.price_paid,fees:e.fees||'',platform:e.platform,account:e.account,cik:e.cik,issuer:e.issuer,carry:e.carry!==false}; PRIV.matches=null; render(); });
       mk('REMOVE',()=>{ if(confirm('Remove '+e.name+' from your private holdings? This does not touch anything at '+(e.platform||'the platform')+'.')) privApi('/api/private-holdings/'+e.id,'DELETE').then(()=>privReload()); });
       box.appendChild(bar); }
     p.appendChild(box);
@@ -7406,6 +7406,10 @@ function privatePanel(){
   const inp=(key,ph2,w,type)=>{ const i=document.createElement('input'); i.type=type||'text'; i.placeholder=ph2; i.value=f[key]==null?'':f[key]; i.style.cssText='width:'+w+'px;margin-right:8px;margin-bottom:4px;'; if(type==='number') i.step='any'; i.oninput=()=>{ f[key]=i.value; }; return i; };
   const r1=el('div'); r1.append('Company ',inp('name','e.g. company name',200),' Shares ',inp('shares','100',80,'number'),' Price paid per share $',inp('price_paid','2.50',70,'number'),' Fees $',inp('fees','0',60,'number')); fm.appendChild(r1);
   const r2=el('div'); r2.append('Platform ',inp('platform','e.g. crowdfunding site',140),' Account note ',inp('account','optional',140)); fm.appendChild(r2);
+  const r2b=el('div'); r2b.style.cssText='margin:4px 0;';
+  const cb=document.createElement('input'); cb.type='checkbox'; cb.id='priv-carry'; cb.checked=f.carry!==false; cb.onchange=()=>{ f.carry=cb.checked; };
+  const cl=document.createElement('label'); cl.htmlFor='priv-carry'; cl.textContent=' COUNT IN NET WORTH (untick when your provider, such as a Monarch equity account, already holds this money; the filing watch works either way)';
+  r2b.append(cb,cl); fm.appendChild(r2b);
   const r3=el('div'); r3.style.cssText='margin:4px 0;';
   const find=el('button','mut-btn','FIND ON SEC EDGAR'); find.style.cssText='font-size:var(--font-size-sm);padding:1px 8px;';
   find.onclick=()=>{ if(!(f.name||'').trim()){ PRIV.msg='Type the company name first.'; render(); return; } PRIV.msg='Searching the SEC…'; render();

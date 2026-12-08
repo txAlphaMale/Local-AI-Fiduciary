@@ -82,6 +82,7 @@ def validate(body, existing=None):
         "name": name, "shares": round(shares, 6), "price_paid": round(price, 6), "fees": round(fees or 0.0, 2),
         "platform": _clean_text(b.get("platform"), 40), "account": _clean_text(b.get("account"), 60),
         "notes": _clean_text(b.get("notes"), 200),
+        "carry": b.get("carry") not in (False, "false", "0", 0, "no"),     # count it in net worth (off when the provider already holds the same money)
         "cik": cik.zfill(10) if cik else "", "issuer": _clean_text(b.get("issuer"), 120),
     })
     if (existing or {}).get("cik") != e["cik"]:
@@ -89,6 +90,7 @@ def validate(body, existing=None):
         e["seen"], e["new"], e["filings"] = [], [], []
         e["last_checked"], e["last_error"] = None, None
     e.setdefault("added", datetime.date.today().isoformat())
+    e.setdefault("carry", True)
     e.setdefault("seen", [])
     e.setdefault("new", [])
     e.setdefault("filings", [])
@@ -99,6 +101,24 @@ def validate(body, existing=None):
 def cost(e):
     """Shares x price paid + fees: what the app carries the holding at."""
     return round((e.get("shares") or 0) * (e.get("price_paid") or 0) + (e.get("fees") or 0), 2)
+
+
+_STOP = {"inc", "llc", "corp", "co", "ltd", "the", "and", "private", "cost", "company", "holdings", "equity", "shares", "stock"}
+
+
+def _tokens(name):
+    return {w for w in re.findall(r"[a-z0-9]+", str(name or "").lower()) if len(w) >= 3 and w not in _STOP}
+
+
+def similar_names(a, b):
+    """True when two account/company names look like the same thing: one contains the other, or they share at least two distinctive words that make up half of the shorter name."""
+    ta, tb = _tokens(a), _tokens(b)
+    if not ta or not tb:
+        return False
+    if ta <= tb or tb <= ta:
+        return True
+    common = ta & tb
+    return len(common) >= 2 and len(common) >= 0.5 * min(len(ta), len(tb))
 
 
 def parse_submissions(sub, cik):
@@ -151,7 +171,7 @@ def public(e):
     """The entry as the page and the chat tool see it."""
     new_accs = {f["acc"] for f in e.get("new") or []}
     return {"id": e["id"], "name": e["name"], "shares": e["shares"], "price_paid": e["price_paid"], "fees": e.get("fees") or 0.0,
-            "cost": cost(e), "platform": e.get("platform") or "", "account": e.get("account") or "", "notes": e.get("notes") or "",
+            "cost": cost(e), "carry": e.get("carry", True), "platform": e.get("platform") or "", "account": e.get("account") or "", "notes": e.get("notes") or "",
             "cik": e.get("cik") or "", "issuer": e.get("issuer") or "", "added": e.get("added"),
             "last_checked": e.get("last_checked"), "last_error": e.get("last_error"),
             "filings": [dict(f, new=f["acc"] in new_accs) for f in e.get("filings") or []],
@@ -160,7 +180,7 @@ def public(e):
 
 def summary(entries):
     pub = [public(e) for e in entries or []]
-    return {"entries": pub, "count": len(pub), "total_cost": round(sum(p["cost"] for p in pub), 2),
+    return {"entries": pub, "count": len(pub), "total_cost": round(sum(p["cost"] for p in pub if p["carry"]), 2),
             "new_filings": sum(p["new_count"] for p in pub),
             "basis": "Carried at cost (shares x price paid + fees). A new offering price is not a market value, so it is shown but never applied."}
 
@@ -169,7 +189,8 @@ def facts_text(summ):
     """Plain app-written lines for the chat tool answer."""
     lines = []
     for p in (summ or {}).get("entries") or []:
-        head = f"- {p['name']}: {p['shares']:g} shares at ${p['price_paid']:g} each (cost ${p['cost']:,.2f}, carried at cost; no market price exists)"
+        head = (f"- {p['name']}: {p['shares']:g} shares at ${p['price_paid']:g} each (cost ${p['cost']:,.2f}, carried at cost; no market price exists"
+                + ("" if p["carry"] else "; the money is counted in the provider's own account, so this entry only watches filings and adds nothing to net worth") + ")")
         if p["platform"]:
             head += f", bought through {p['platform']}"
         lines.append(head + ".")

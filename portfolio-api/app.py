@@ -11525,14 +11525,13 @@ def _apply_private_holdings(d):
         if not entries:
             return d
         accounts = d.get("accounts") or []
-        taken = {_inst_key(a.get("name")) for a in accounts}
+        taken = {a.get("name") or "" for a in accounts}
         added, overlap = 0.0, []
         for e in entries:
             c = private_holdings.cost(e)
-            if c <= 0:
-                continue
-            key = _inst_key(e["name"])
-            if key and any(key in t or (t and t in key) for t in taken):
+            if c <= 0 or not e.get("carry", True):
+                continue                            # carry off: the provider's own account holds this money, the entry only watches filings
+            if any(private_holdings.similar_names(e["name"], t) for t in taken):
                 overlap.append(e["name"])          # the same money may already be in an account the provider syncs
             accounts.append({"id": "private:" + e["id"], "name": f"{e['name']} (private, at cost)", "institution": e.get("platform") or "Private",
                              "type": "Private holding", "balance": c, "holdings_count": 0, "is_asset": True, "include_nw": True,
